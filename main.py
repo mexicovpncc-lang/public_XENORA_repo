@@ -451,7 +451,7 @@ def main_kb(uid):
         [B('My hosted bots','mybots')],
         [B('Plans & billing','subscriptions')],
         [B('Dashboard','dashboard'), B('Service status','speed')],
-        [B('Help center','help'), B('Contact support',url=f'tg://user?id={OWNER_ID}')],
+        [B('Help center','help'), B('Contact support','contact_support')],
     ]
     if is_admin(uid):
         rows.append([B('Administration','admin')])
@@ -1505,7 +1505,14 @@ async def start_cmd(m:Message,state:FSMContext):
             await m.answer(home_text,reply_markup=markup,parse_mode='HTML')
     except Exception as e:
         log.warning('combined welcome menu media failed; using a single text menu: %s',e)
-        await m.answer(home_text,reply_markup=markup,parse_mode='HTML')
+        try:
+            await m.answer(home_text,reply_markup=markup,parse_mode='HTML')
+        except Exception as e2:
+            # Last resort: never let a bad button crash /start repeatedly.
+            log.error('welcome menu keyboard rejected; sending menu without URL buttons: %s',e2)
+            rows=[[b for b in row if not b.url] for row in markup.inline_keyboard]
+            safe=InlineKeyboardMarkup(inline_keyboard=[r for r in rows if r])
+            await m.answer(home_text,reply_markup=safe,parse_mode='HTML')
 
 # ---------------- user hosting flow ----------------
 def token_looks_valid(token):
@@ -2076,9 +2083,18 @@ async def help_cb(c:CallbackQuery,state:FSMContext):
     await safe_canswer(c)
     await cancel_user_input(state,c.from_user.id)
     await help_cmd(c.message)
+def _contact_text():
+    # tg://user buttons are rejected (BUTTON_USER_INVALID) when the target is not
+    # resolvable by the bot; a mention link inside message text is always accepted.
+    return (f'<b>👑 ADMIN</b>\n\nAdmin ID: <code>{OWNER_ID}</code>\n\n'
+            f'Tap to open the admin chat: <a href="tg://user?id={OWNER_ID}">💬 Open Admin Chat</a>')
 @rtr.message(Command('contact_admin'))
 async def contact(m:Message):
-    await m.answer(f'<b>👑 ADMIN</b>\n\nAdmin ID: <code>{OWNER_ID}</code>\n\nTap below to open the admin chat.',reply_markup=InlineKeyboardMarkup(inline_keyboard=[[B('💬 Open Admin Chat',url=f'tg://user?id={OWNER_ID}')],[B('⬅️ Back','main')]]),parse_mode='HTML')
+    await m.answer(_contact_text(),reply_markup=back('main'),parse_mode='HTML')
+@rtr.callback_query(F.data=='contact_support')
+async def contact_support_cb(c:CallbackQuery):
+    await safe_canswer(c)
+    await c.message.answer(_contact_text(),reply_markup=back('main'),parse_mode='HTML')
 @rtr.callback_query(F.data=='main')
 async def main_cb(c:CallbackQuery,state:FSMContext):
     if await asyncio.to_thread(is_blocked,c.from_user.id):
